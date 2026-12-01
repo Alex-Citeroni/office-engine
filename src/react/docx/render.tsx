@@ -52,14 +52,16 @@ export function authorColor(author: string | undefined): string {
 }
 
 /**
- * inserted text underlined, deleted text struck through, in the author's colour. (Longhands only, here and in `runCss`:
- * React warns when a run's style changes and has both a shorthand and one of its longhands.)
+ * `run`'s style as a tracked change: inserted text underlined, deleted text struck through, in the author's colour,
+ * with the lines the text has of its own (struck-through text inserted is still struck through). One style for all
+ * the lines: solid, as the change's. (Longhands only, here and in `runCss`: React warns when a run's style changes
+ * and has both a shorthand and one of its longhands.)
  */
-function trackCss(tc: TrackMark): CSSProperties {
+function trackCss(tc: TrackMark, run: CSSProperties): CSSProperties {
   const color = authorColor(tc.author)
-  return tc.k === 'ins'
-    ? { color, textDecorationLine: 'underline', textDecorationColor: color }
-    : { color, textDecorationLine: 'line-through', textDecorationColor: color }
+  const own = String(run.textDecorationLine ?? '').split(' ').filter((x) => x && x !== 'none')
+  const line = tc.k === 'ins' ? 'underline' : 'line-through'
+  return { ...run, color, textDecorationLine: [...new Set([...own, line])].join(' '), textDecorationColor: color, textDecorationStyle: 'solid' }
 }
 
 export function runCss(s: RunStyle | undefined): CSSProperties {
@@ -247,7 +249,7 @@ function InlineView({ x, ctx, o, pieces, tabs }: { x: Inline; ctx: RenderCtx; o:
       const span = (
         <span
           data-o={o}
-          style={tc ? { ...runCss(x.s), ...trackCss(tc) } : runCss(x.s)}
+          style={tc ? trackCss(tc, runCss(x.s)) : runCss(x.s)}
           data-cm={x.cm?.join(' ')}
           data-tc={tc?.k}
           title={tc ? tcTitle(ctx, tc, true) : undefined}
