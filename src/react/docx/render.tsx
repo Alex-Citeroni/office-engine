@@ -51,12 +51,15 @@ export function authorColor(author: string | undefined): string {
   return TRACK_COLORS[i % TRACK_COLORS.length]
 }
 
-/** inserted text underlined, deleted text struck through, in the author's colour */
+/**
+ * inserted text underlined, deleted text struck through, in the author's colour. (Longhands only, here and in `runCss`:
+ * React warns when a run's style changes and has both a shorthand and one of its longhands.)
+ */
 function trackCss(tc: TrackMark): CSSProperties {
   const color = authorColor(tc.author)
   return tc.k === 'ins'
-    ? { color, textDecoration: 'underline', textDecorationColor: color }
-    : { color, textDecoration: 'line-through', textDecorationColor: color }
+    ? { color, textDecorationLine: 'underline', textDecorationColor: color }
+    : { color, textDecorationLine: 'line-through', textDecorationColor: color }
 }
 
 export function runCss(s: RunStyle | undefined): CSSProperties {
@@ -68,8 +71,8 @@ export function runCss(s: RunStyle | undefined): CSSProperties {
   else if (s.i === false) css.fontStyle = 'normal'
   const u = s.u && s.u !== 'none'
   const deco = [u ? 'underline' : '', s.strike || s.dstrike ? 'line-through' : ''].filter(Boolean).join(' ')
-  if (deco) css.textDecoration = deco
-  else if (s.u === 'none' || s.strike === false) css.textDecoration = 'none'
+  if (deco) css.textDecorationLine = deco
+  else if (s.u === 'none' || s.strike === false) css.textDecorationLine = 'none'
   if (u && UNDERLINE_STYLE[s.u!]) css.textDecorationStyle = UNDERLINE_STYLE[s.u!]
   if (s.dstrike) css.textDecorationStyle = 'double'
   // colors of the model come from the file, a peer or the clipboard: `background` would load a url() in one
