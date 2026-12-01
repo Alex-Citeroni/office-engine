@@ -25,15 +25,48 @@ async function open(): Promise<Viewer> {
   return v
 }
 
-/** every animation frame `ms` late (a busy machine), or on time again with 0 */
+/** every animation frame `ms` late (a busy machine), or on time again with 0; a frame cancelled is cancelled however late */
 async function slowFrames(v: Viewer, ms: number) {
   await v.page.evaluate((ms) => {
-    const w = window as unknown as { __raf?: typeof requestAnimationFrame }
-    w.__raf ??= window.requestAnimationFrame.bind(window)
-    const raf = w.__raf
-    window.requestAnimationFrame = ms ? (cb) => raf(() => setTimeout(() => cb(performance.now()), ms)) : raf
+    const w = window as unknown as { __frames?: { raf: typeof requestAnimationFrame; caf: typeof cancelAnimationFrame } }
+    w.__frames ??= { raf: window.requestAnimationFrame.bind(window), caf: window.cancelAnimationFrame.bind(window) }
+    const { raf, caf } = w.__frames
+    if (!ms) {
+      window.requestAnimationFrame = raf
+      window.cancelAnimationFrame = caf
+      return
+    }
+    const late = new Map<number, { frame: number; timer?: ReturnType<typeof setTimeout> }>()
+    let next = 1e9
+    window.requestAnimationFrame = (cb) => {
+      const id = next++
+      const entry: { frame: number; timer?: ReturnType<typeof setTimeout> } = {
+        frame: raf(() => {
+          entry.timer = setTimeout(() => {
+            late.delete(id)
+            cb(performance.now())
+          }, ms)
+        }),
+      }
+      late.set(id, entry)
+      return id
+    }
+    window.cancelAnimationFrame = (id) => {
+      const entry = late.get(id)
+      if (!entry) return caf(id)
+      caf(entry.frame)
+      clearTimeout(entry.timer)
+      late.delete(id)
+    }
   }, ms)
 }
+
+/** the document's selection (not a field's): its text, when it is in the pages */
+const docSelection = (v: Viewer) =>
+  v.page.evaluate(() => {
+    const s = getSelection()
+    return s?.anchorNode && document.querySelector('.de-pages')?.contains(s.anchorNode) ? s.toString() : null
+  })
 
 async function find(v: Viewer, q: string) {
   await v.btn('Find & replace').click()
@@ -84,7 +117,39 @@ test('with nothing done meanwhile, Find still selects what it found, however lat
   await find(v, 'TARGETWORD')
   await slowFrames(v, 300)
   await v.page.keyboard.press('Enter')
-  await v.page.waitForFunction(() => getSelection()?.toString() === 'TARGETWORD', null, { timeout: 10_000 })
+  await v.page.waitForFunction(() => {
+    const s = getSelection()
+    return !!s?.anchorNode && !!document.querySelector('.de-pages')?.contains(s.anchorNode) && s.toString() === 'TARGETWORD'
+  }, null, { timeout: 10_000 })
+  expect(v.errors).toEqual([])
+})
+
+test('a query typed on while Find is on its way: the match of the query before is not selected', async () => {
+  const v = await open()
+  const input = await find(v, 'TARGET')
+  await slowFrames(v, 1000)
+  await v.page.keyboard.press('Enter')
+  await v.page.keyboard.press('End')
+  await v.page.keyboard.type('WORD')
+  await v.page.waitForTimeout(3500)
+  await slowFrames(v, 0)
+  expect(await docSelection(v)).toBeNull()
+  expect(await input.inputValue()).toBe('TARGETWORD')
+  expect(v.errors).toEqual([])
+})
+
+test('a field gone to while the outline is on its way keeps the keys typed', async () => {
+  const v = await open()
+  const input = await find(v, 'NEIGHBOR')
+  await v.btn('Document outline').click()
+  await slowFrames(v, 1000)
+  await v.page.locator('.de-outline-item', { hasText: 'Far heading' }).click({ force: true })
+  await input.click({ force: true })
+  await v.page.waitForTimeout(3500)
+  await slowFrames(v, 0)
+  await v.page.keyboard.type('abc')
+  expect(await input.inputValue()).toBe('NEIGHBORabc')
+  expect(await v.pagesText()).not.toContain('abcFar heading')
   expect(v.errors).toEqual([])
 })
 
