@@ -230,8 +230,9 @@ describe('office-convert', () => {
   const dir = mkdtempSync(`${tmpdir()}/office-convert-`)
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
   const CLI = `${import.meta.dir}/../packages/convert/src/cli.ts`
+  // (spawnSync holds the thread: a test's own time can't stop it, the process is stopped instead)
   const run = (...args: string[]) => {
-    const p = Bun.spawnSync(['bun', CLI, ...args], { cwd: dir })
+    const p = Bun.spawnSync(['bun', CLI, ...args], { cwd: dir, timeout: 60_000 })
     return { code: p.exitCode, err: p.stderr.toString(), out: p.stdout }
   }
 
