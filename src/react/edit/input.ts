@@ -73,7 +73,7 @@ export function ordered(host: RichHost, s: Sel): [Pos, Pos] {
 }
 
 const caret = (p: Pos): Sel => ({ a: p, f: p })
-const sameSel = (a: Sel, b: Sel) => a.a.pa === b.a.pa && a.a.o === b.a.o && a.f.pa === b.f.pa && a.f.o === b.f.o
+export const sameSel = (a: Sel, b: Sel) => a.a.pa === b.a.pa && a.a.o === b.a.o && a.f.pa === b.f.pa && a.f.o === b.f.o
 
 // ---------------------------------------------------------------- model operations
 
