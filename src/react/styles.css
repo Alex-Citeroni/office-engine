@@ -87,6 +87,8 @@
   --de-page: #fff;
   --de-page-ink: #000;
   --de-sheet-ink: #1d2127;
+  /* a web or mail address in a cell's text */
+  --de-sheet-link: #1155cc;
   --de-skeleton: #eef0f2;
   --de-ph-border: #b8bec6;
   --de-ph-a: #f6f7f9;
@@ -1106,6 +1108,36 @@
 .de-fhint { padding: 6px 10px; font-family: var(--de-font-mono); }
 .de-fhint .de-fsug-desc { font-family: var(--de-font); }
 .de-fhint b { color: var(--de-accent); }
+/* XLSX: the addresses in a cell's text, and the card of the selected cell's links (under it) */
+.de-xlink { text-decoration: underline; color: var(--de-sheet-link); }
+.de-xlink-own { color: inherit; }
+.de-linkcard {
+  position: absolute;
+  z-index: 30;
+  box-sizing: border-box;
+  padding: 6px 4px 6px 10px;
+  background: var(--de-pop);
+  border: 1px solid var(--de-border);
+  border-radius: 10px;
+  box-shadow: var(--de-pop-shadow);
+  font: 13px/1.4 var(--de-font);
+  color: var(--de-text);
+  text-align: left;
+  white-space: normal;
+  cursor: default;
+}
+.de-linkcard-row { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.de-linkcard-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--de-hover-soft); color: var(--de-muted); }
+.de-linkcard-text { flex: 1; min-width: 0; }
+.de-linkcard-text > a,
+.de-linkcard-text > span,
+.de-linkcard-goto { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.de-linkcard-text > a,
+.de-linkcard-goto { color: var(--de-accent); text-decoration: none; }
+.de-linkcard-text > a:hover,
+.de-linkcard-goto:hover { text-decoration: underline; }
+.de-linkcard-goto { padding: 0; border: 0; background: none; font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
+.de-linkcard-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--de-muted); font-size: 12px; }
 
 /* docx: picture selection, outline, dialogs */
 .de-img-sel { position: absolute; z-index: 4; border: 1.5px solid var(--de-accent); pointer-events: none; }

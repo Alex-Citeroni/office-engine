@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
-import type { BookOp, CellDetail, ClipCell, CellInput, CellOut, FindMatch, FindOptions, FmtPatch, Merge, Range, SheetOp, SheetProgress, TextRun, WorkbookMeta, XlsxClip, XlsxEditResult } from '../../core/xlsx/types'
+import type { BookOp, CellDetail, CellLink, ClipCell, CellInput, CellOut, FindMatch, FindOptions, FmtPatch, Merge, Range, SheetOp, SheetProgress, TextRun, WorkbookMeta, XlsxClip, XlsxEditResult } from '../../core/xlsx/types'
 import { parseTsv, shiftedClip, tsvCell } from '../../core/xlsx/clip'
 import { colName, MAX_ROWS } from '../../core/xlsx/workbook'
 import { detectSeparator, parseCsv } from '../../core/convert'
@@ -18,7 +18,8 @@ import { ContextMenu, MOD, type MenuItem } from '../common/ContextMenu'
 import { ConfirmDialog, Toast } from '../common/Dialog'
 import { FindBar } from '../docx/FindBar'
 import { XlsxToolbar, type MergeMode } from './XlsxToolbar'
-import { Icon } from '../edit/Toolbar'
+import { Btn, Icon } from '../edit/Toolbar'
+import { findLinks, safeHref, type TextLink } from '../../core/url'
 import { useLocale } from '../common/locale'
 import { numberText } from '../../core/number-input'
 import { Axis } from './axis'
@@ -698,6 +699,95 @@ function runCss(r: TextRun): CSSProperties | undefined {
   return css
 }
 
+/** a cell's text with the addresses in it underlined: in the color of links, unless the cell has a color of its own */
+function linked(text: string, links: TextLink[], own: boolean): ReactNode[] {
+  const out: ReactNode[] = []
+  let at = 0
+  for (const l of links) {
+    if (l.start > at) out.push(text.slice(at, l.start))
+    out.push(
+      <span key={l.start} className={own ? 'de-xlink de-xlink-own' : 'de-xlink'}>
+        {text.slice(l.start, l.end)}
+      </span>,
+    )
+    at = l.end
+  }
+  if (at < text.length) out.push(text.slice(at))
+  return out
+}
+
+/** the address of a link a click may open: one with a scheme that runs no code (not another file's path, not `javascript:`) */
+function openable(l: CellLink): string | undefined {
+  const href = safeHref(l.href)
+  return href && /^[a-z][a-z0-9+.-]*:/i.test(href) ? href : undefined
+}
+
+/** the width of the card of a cell's links */
+const LINK_CARD_W = 340
+
+/**
+ * The links of the selected cell, under it (as in Google Sheets): each opens (a web page in a new tab, a mail to
+ * write, a place in the workbook), and is copied; a link of the text or of a formula is edited with the cell. No icon
+ * of the site: one would be fetched from the site's own server, which would learn the sheet was looked at.
+ */
+function LinkCard(props: {
+  links: CellLink[]
+  style: CSSProperties
+  /** the sheets a place may be on (a hidden one is not gone to) */
+  sheets: WorkbookMeta['sheets']
+  onGoto: (to: NonNullable<CellLink['goto']>) => void
+  onCopy: (text: string) => void
+  /** the cell can be edited: the link of its text or formula with it */
+  onEdit?: () => void
+}) {
+  const str = useStrings()
+  return (
+    <div
+      className="de-linkcard"
+      style={props.style}
+      role="group"
+      aria-label={str.edit.openLink}
+      // the card is not the cells under it: a click on it selects none, and the keyboard stays with the grid (a link
+      // still opens: its click is not the mouse button going down)
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        e.preventDefault()
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+    >
+      {props.links.map((l, i) => {
+        const href = openable(l)
+        const text = l.href ? l.href.replace(/^mailto:/i, '') : (l.location ?? '')
+        const to = l.goto && !props.sheets[l.goto.sheet]?.hidden ? l.goto : undefined
+        return (
+          <div key={i} className="de-linkcard-row">
+            <span className="de-linkcard-icon">
+              <Icon name={l.href ? 'link' : 'table'} size={16} />
+            </span>
+            <div className="de-linkcard-text">
+              {href ? (
+                <a href={href} target={/^(?:https?|ftps?):/i.test(href) ? '_blank' : undefined} rel="noopener noreferrer" title={l.href}>
+                  {text}
+                </a>
+              ) : to ? (
+                <button type="button" className="de-linkcard-goto" title={text} onClick={() => props.onGoto(to)}>
+                  {text}
+                </button>
+              ) : (
+                <span title={text}>{text}</span>
+              )}
+              {l.tooltip && <div className="de-linkcard-hint">{l.tooltip}</div>}
+            </div>
+            <Btn icon="copy" title={str.edit.copyLink} onClick={() => props.onCopy(l.href ?? l.location ?? '')} />
+            {props.onEdit && l.from !== 'file' && <Btn icon="edit" title={str.edit.editLink} onClick={props.onEdit} />}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 /** the tallest a row grows to show its text (Excel's limit: 409 pt) */
 const MAX_FIT_ROW = 545
 
@@ -785,6 +875,18 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
   const [detailState, setDetail] = useState<{ r: number; c: number; d?: CellDetail } | null>(null)
   const detail = detailState && detailState.r === act.r && detailState.c === act.c ? detailState.d : undefined
   const [detailTick, setDetailTick] = useState(0)
+  /**
+   * the card of the selected cell's links is put away: until a cell is selected (the one selected when the sheet
+   * shows has none, it was not picked), and again after Escape until another one is, or a click
+   */
+  const [linkOff, setLinkOff] = useState(true)
+  const linkCell = useRef(`${act.r}:${act.c}`)
+  useEffect(() => {
+    const k = `${act.r}:${act.c}`
+    if (linkCell.current === k) return
+    linkCell.current = k
+    setLinkOff(false)
+  }, [act.r, act.c])
   const dragging = useRef(false)
   const editRef = useRef<HTMLTextAreaElement>(null)
   const hlRef = useRef<HTMLDivElement>(null)
@@ -1058,9 +1160,15 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
         const w = textWidth(text, css, meta.baseFont as Record<string, string>, basePx)
         if (w > cw - 6) shrink = { transform: `scale(${Math.max(0.2, (cw - 6) / w)})`, transformOrigin: justify === 'flex-end' ? 'right center' : justify === 'center' ? 'center' : 'left center', whiteSpace: 'nowrap', flex: 'none' }
       }
+      // the web and mail addresses of a text: links, as the card under the cell says when it is selected
+      const links = kind === 0 && !runs && text ? findLinks(text) : undefined
       return (
         <div key={`${r}:${c}`} className={overflow ? 'de-cell de-ov' : 'de-cell'} style={style}>
-          {text && <span style={tilt ? tilted(rot, fontPx(css.fontSize, basePx) * 1.2) : rot ? rotated(rot) : overflow ? { maxWidth: ov - 6, overflow: 'hidden', flex: 'none' } : shrink}>{runs ? runs.map((x, i) => <span key={i} style={runCss(x)}>{x.t}</span>) : text}</span>}
+          {text && (
+            <span style={tilt ? tilted(rot, fontPx(css.fontSize, basePx) * 1.2) : rot ? rotated(rot) : overflow ? { maxWidth: ov - 6, overflow: 'hidden', flex: 'none' } : shrink}>
+              {runs ? runs.map((x, i) => <span key={i} style={runCss(x)}>{x.t}</span>) : links?.length ? linked(text, links, !!(css.color || color)) : text}
+            </span>
+          )}
         </div>
       )
     }
@@ -1289,6 +1397,23 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
     setSel({ ar: g.r, ac: g.c, fr: g.r, fc: g.c })
     scrollIntoView(g.r, g.c)
   }, [gotoN]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** the cell a link of the workbook leads to: selected and in view, on its sheet */
+  const gotoPlace = (to: { sheet: number; r: number; c: number }) => {
+    const r = Math.min(Math.max(0, to.r), MAX_ROW)
+    const c = Math.min(Math.max(0, to.c), MAX_COL)
+    if (to.sheet === sheet) {
+      setSel({ ar: r, ac: c, fr: r, fc: c })
+      scrollIntoView(r, c)
+      focusGrid()
+      return
+    }
+    const t = store.sheet(to.sheet)
+    t.sel = { ar: r, ac: c, fr: r, fc: c }
+    t.goto = { r, c, n: (t.goto?.n ?? 0) + 1 }
+    store.focusGrid = true
+    onSheet(to.sheet)
+  }
 
   const cellAt = (clientX: number, clientY: number, el: HTMLElement) => {
     const b = el.getBoundingClientRect()
@@ -1906,6 +2031,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
       setPainter(null)
       return
     }
+    if (e.key === 'Escape' && linkCard) setLinkOff(true)
     const pageRows = Math.max(1, Math.floor(mainH / rowAxis.def) - 1)
     const moves: Record<string, [number, number]> = {
       ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
@@ -2078,6 +2204,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
     else if (e.shiftKey) setSelState({ ...sel, fr: r, fc: c, whole: undefined })
     else {
       setSel({ ar: r, ac: c, fr: r, fc: c })
+      setLinkOff(false)
       // a cell with a comment shows its thread
       const id = cmAt(r, c)
       if (id) cm?.select(id, false)
@@ -2524,6 +2651,38 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
     return top + 200 > size.h && (edStyle.top as number) > 200 ? { left: edStyle.left as number, bottom: size.h - (edStyle.top as number) + 2 } : { left: edStyle.left as number, top }
   })()
 
+  // the links of the selected cell: a card under it (above it, where there is no room under it)
+  let linkCard: ReactNode = null
+  const cellLinks = !edit && oneCell && !sel.whole && !linkOff && !ctx && !resizing && !fillTo ? detail?.links : undefined
+  if (cellLinks?.length) {
+    const b = cellBox(act.r, act.c)
+    // (a cell scrolled under the frozen rows / columns, or out of the view, has none)
+    const shown = b.x + b.w > HW + (act.c >= fc ? fw : 0) && b.x < size.w && b.y + b.h > HH + (act.r >= fr ? fh : 0) && b.y < size.h
+    if (shown) {
+      // (no wider than the view: a phone's is narrower than the card)
+      const w = Math.max(160, Math.min(LINK_CARD_W, size.w - HW - 8))
+      const left = Math.max(HW, Math.min(b.x, size.w - w - 8))
+      const tall = 12 + cellLinks.length * 44
+      const pos: CSSProperties = b.y + b.h + 4 + tall > size.h && b.y - HH > tall ? { left, bottom: size.h - b.y + 4 } : { left, top: b.y + b.h + 4 }
+      linkCard = (
+        <LinkCard
+          links={cellLinks}
+          style={{ ...pos, width: w }}
+          sheets={meta.sheets}
+          onGoto={gotoPlace}
+          onCopy={(text) => {
+            void navigator.clipboard?.writeText(text).then(
+              () => setToast(str.edit.linkCopied),
+              () => {},
+            )
+            focusGrid()
+          }}
+          onEdit={editable ? () => void startEdit() : undefined}
+        />
+      )
+    }
+  }
+
   return (
     <>
       <div className="de-fx">
@@ -2664,6 +2823,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
                 {assist}
               </div>
             )}
+            {linkCard}
           </div>
         </div>
       </div>

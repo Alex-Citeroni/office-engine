@@ -177,6 +177,8 @@ export const en = {
     editLink: 'Edit link',
     linkPlaceholder: 'https://…',
     openLink: 'Open link',
+    copyLink: 'Copy link',
+    linkCopied: 'Link copied',
     editLinkMenu: 'Edit link…',
     insertLinkMenu: 'Insert link…',
     removeLink: 'Remove link',

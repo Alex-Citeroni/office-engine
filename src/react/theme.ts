@@ -26,7 +26,7 @@ export const THEME_TOKENS = [
   'tip-bg', 'tip-ink', 'present-bg', 'present-ink',
   'status-idle', 'status-live', 'status-busy', 'status-error',
   // paper: pages, slides and sheets (the same in both modes, as documents keep their own colors)
-  'page', 'page-ink', 'sheet-ink', 'skeleton', 'ph-border', 'ph-a', 'ph-b', 'ph-ink', 'ph-outline', 'ph-hint',
+  'page', 'page-ink', 'sheet-ink', 'sheet-link', 'skeleton', 'ph-border', 'ph-a', 'ph-b', 'ph-ink', 'ph-outline', 'ph-hint',
   // source editor and code view (Markdown, HTML, diagrams, source files)
   'src-bg', 'src-gutter', 'src-sel', 'src-font', 'src-comment', 'src-keyword', 'src-string', 'src-operator',
   'src-number', 'src-heading', 'src-attr', 'src-tag', 'src-meta', 'src-function', 'src-type',
