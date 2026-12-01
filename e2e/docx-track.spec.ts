@@ -77,7 +77,7 @@ describe('docx tracked changes', () => {
     expect(v.errors).toEqual([])
   })
 
-  test('typed and struck out a second apart: one insertion and one deletion, as the editor carries its own marks along', async () => {
+  test('typed and struck out a second apart: one insertion and one deletion; struck-through text inserted keeps its line', async () => {
     const v = await open('samples/sample.docx')
     await v.btn('Track changes').click()
     // the page's clock moves on a second at every reading: every key press is a second after the one before
@@ -108,6 +108,13 @@ describe('docx tracked changes', () => {
     await clock(false)
     const ps = await docxParas((await v.save()).bytes)
     expect(show(ps.find((p) => show(p).startsWith('Hire'))!)).toBe('Hire the platfo[-rm] team[+xyz]')
+
+    // the inserted text struck through (formatting is not tracked): both lines show, the change's and the text's own
+    await v.selectText('xyz')
+    await v.btn('Strikethrough').click()
+    const xyz = v.page.locator('.de-pages [data-tc="ins"]', { hasText: 'xyz' })
+    await v.page.waitForFunction(() => [...document.querySelectorAll('.de-pages [data-tc="ins"]')].some((el) => el.textContent === 'xyz' && getComputedStyle(el).textDecorationLine.includes('line-through')))
+    expect(await xyz.evaluate((el) => getComputedStyle(el).textDecorationLine)).toContain('underline')
     expect(v.errors).toEqual([])
   })
 })
