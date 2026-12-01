@@ -96,32 +96,35 @@ export function trackEdit(before: Paragraph[], next: Paragraph[], pa0: string, s
   const inserted = N.slice(p, N.length - s)
   if (!removed.some(isText) && !inserted.some(isText)) return { next, sel }
 
-  // A change right next to one of the same kind by the same author goes on with it, under its mark: letters typed one
-  // after another are one insertion of when it began, as in Word. (Every edit comes with a mark of its own time, and
-  // runs join only under the same mark: a word typed across the end of a second was two insertions.)
+  // A change right next to one of the same kind by the same author, made since the document was opened, goes on with
+  // it, under its mark: letters typed one after another are one insertion of when it began, as in Word. (Every edit
+  // comes with a mark of its own time, and runs join only under the same mark: a word typed across the end of a second
+  // was two insertions.) A change read from the file has its w:id: it was made before, and what is typed now is a
+  // change of its own, of now, also when the author's name is the same (two people who never set one are both "Me").
   const own = (t: Tok | undefined, k: TrackMark['k']): TrackMark | undefined => {
-    if (!t || !isText(t) || t.obj || !t.tc || t.tc.k !== k || t.tc.author !== mark.author || t.tc.mv) return undefined
+    if (!t || !isText(t) || t.obj || !t.tc || t.tc.k !== k || t.tc.author !== mark.author || t.tc.mv || t.tc.id !== undefined) return undefined
     // (a deletion of text someone inserted carries that insertion: it belongs to that text, not to the change)
     const { ins: theirs, ...plain } = t.tc
     return theirs ? plain : t.tc
   }
   const left = p > 0 ? B[p - 1] : undefined
   const right = s > 0 ? B[B.length - s] : undefined
-  const typed = inserted.some((t) => isText(t) && !t.obj)
 
   // what stays of the removed text: deleted marks. The author's own insertion taken out again is gone for good;
   // someone else's becomes a deletion, so the reviewer still sees it. Objects go for real, unless already deleted.
-  // (the kept text is put before the new text: the text after both is next to it only when nothing new is put in)
-  const del: TrackMark = own(left, 'del') ?? (typed ? undefined : own(right, 'del')) ?? { ...mark, k: 'del' }
-  const kept: Extract<Tok, { b?: false }>[] = []
-  for (const t of removed) {
-    if (!isText(t)) continue
-    if (t.tc?.k === 'del') kept.push(t)
-    else if (t.obj) continue
-    else if (t.tc?.k === 'ins' && t.tc.author === mark.author) continue
-    else kept.push({ ...t, tc: t.tc?.k === 'ins' ? { ...del, ins: t.tc } : del })
-  }
-  const ins: TrackMark = (kept.length ? undefined : own(left, 'ins')) ?? own(right, 'ins') ?? { ...mark, k: 'ins' }
+  const stays = removed.filter((t): t is Extract<Tok, { b?: false }> => isText(t) && (t.tc?.k === 'del' || (!t.obj && !(t.tc?.k === 'ins' && t.tc.author === mark.author))))
+  const struck = (t: Tok | undefined) => !!t && isText(t) && t.tc?.k !== 'del'
+  const text = (t: Tok | undefined) => !!t && isText(t) && !t.obj
+  // In the paragraph, the text before the edit is followed by what stays, then by the new text (a paragraph mark or an
+  // object in it splits it off), then by the text after the edit: a change goes on with the one beside it only when
+  // they touch, with no deletion of someone else, new paragraph mark or object between them.
+  const del: TrackMark =
+    (struck(stays[0]) ? own(left, 'del') : undefined) ??
+    (struck(stays[stays.length - 1]) && !inserted.length ? own(right, 'del') : undefined) ?? { ...mark, k: 'del' }
+  const kept = stays.map((t) => (struck(t) ? { ...t, tc: t.tc?.k === 'ins' ? { ...del, ins: t.tc } : del } : t))
+  const ins: TrackMark =
+    (!stays.length && text(inserted[0]) ? own(left, 'ins') : undefined) ??
+    (text(inserted[inserted.length - 1]) ? own(right, 'ins') : undefined) ?? { ...mark, k: 'ins' }
 
   // the paragraphs of `next`, the kept text put back where the removal was, the new text marked
   const paras: Extract<Tok, { b?: false }>[][] = [[]]
