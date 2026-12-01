@@ -114,17 +114,25 @@ export function trackEdit(before: Paragraph[], next: Paragraph[], pa0: string, s
   // someone else's becomes a deletion, so the reviewer still sees it. Objects go for real, unless already deleted.
   const stays = removed.filter((t): t is Extract<Tok, { b?: false }> => isText(t) && (t.tc?.k === 'del' || (!t.obj && !(t.tc?.k === 'ins' && t.tc.author === mark.author))))
   const struck = (t: Tok | undefined) => !!t && isText(t) && t.tc?.k !== 'del'
-  const text = (t: Tok | undefined) => !!t && isText(t) && !t.obj
-  // In the paragraph, the text before the edit is followed by what stays, then by the new text (a paragraph mark or an
-  // object in it splits it off), then by the text after the edit: a change goes on with the one beside it only when
-  // they touch, with no deletion of someone else, new paragraph mark or object between them.
+  const text = (t: Tok) => isText(t) && !t.obj
+  // In the paragraph, the text before the edit is followed by what stays (deletions made before, and the text struck
+  // out now), then by the new text, then by the text after the edit. A change goes on with the one beside it only when
+  // all of it touches that one: the text struck out is of one piece (no deletion made before in it), the new text is
+  // text only (a paragraph mark or an object splits it), and nothing else is between them.
+  let first = -1
+  let last = -1
+  stays.forEach((t, i) => {
+    if (!struck(t)) return
+    if (first < 0) first = i
+    last = i
+  })
+  const piece = first >= 0 && stays.slice(first, last + 1).every(struck)
   const del: TrackMark =
-    (struck(stays[0]) ? own(left, 'del') : undefined) ??
-    (struck(stays[stays.length - 1]) && !inserted.length ? own(right, 'del') : undefined) ?? { ...mark, k: 'del' }
+    (piece ? own(first > 0 ? stays[first - 1] : left, 'del') ?? own(last < stays.length - 1 ? stays[last + 1] : inserted.length ? undefined : right, 'del') : undefined) ??
+    { ...mark, k: 'del' }
   const kept = stays.map((t) => (struck(t) ? { ...t, tc: t.tc?.k === 'ins' ? { ...del, ins: t.tc } : del } : t))
   const ins: TrackMark =
-    (!stays.length && text(inserted[0]) ? own(left, 'ins') : undefined) ??
-    (text(inserted[inserted.length - 1]) ? own(right, 'ins') : undefined) ?? { ...mark, k: 'ins' }
+    (inserted.length && inserted.every(text) ? own(stays.length ? stays[stays.length - 1] : left, 'ins') ?? own(right, 'ins') : undefined) ?? { ...mark, k: 'ins' }
 
   // the paragraphs of `next`, the kept text put back where the removal was, the new text marked
   const paras: Extract<Tok, { b?: false }>[][] = [[]]

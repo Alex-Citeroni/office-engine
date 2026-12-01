@@ -136,6 +136,16 @@ describe('tracking an edit', () => {
     const typed = para([t('tea'), mine('m', 'ins', 0), t('x')])
     const paste = trackEdit([typed], [para([t('tea'), mine('m', 'ins', 0)]), para([t('foox')], 2)], '0', caret(3, '1'), caret(4), at(1)).next
     expect([paste.map(show), paste.map(dates)]).toEqual([['tea[+m]', '[+foo]x'], [[at(0).date], [at(1).date]]])
+    // …or that holds one, or a picture: only part of it would touch mine, it is a change of its own
+    const two = trackEdit([typed], [para([t('tea'), mine('m', 'ins', 0), t('foo')]), para([t('barx')], 2)], '0', caret(3, '1'), caret(4), at(1)).next
+    expect([two.map(show), two.map(dates)]).toEqual([['tea[+m][+foo]', '[+bar]x'], [[at(0).date, at(1).date], [at(1).date]]])
+    const pictured = trackEdit([typed], [para([t('tea'), mine('m', 'ins', 0), t('foo'), img, t('barx')])], '0', caret(8), caret(4), at(1)).next[0]
+    expect([show(pictured), dates(pictured)]).toEqual(['tea[+m][+foo]￼[+bar]x', [at(0).date, at(1).date, at(1).date]])
+
+    // a selection over a deletion of mine and the letter after it, struck out: the letter goes on with my deletion
+    const struck = para([t('ab'), mine('X', 'del', 0), t('cd')])
+    const over2 = trackEdit([struck], [para(deleteRange(struck.runs as RRun[], 2, 4) as Inline[])], '0', caret(2), range(2, 4), at(1)).next[0]
+    expect([show(over2), dates(over2)]).toEqual(['ab[-Xc]d', [at(0).date]])
 
     // typing over a selection right before an insertion of mine: the deletion comes first, the new text touches mine
     const ins = para([t('ab'), mine('XY', 'ins', 0)])
