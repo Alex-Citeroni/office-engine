@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { Inline, Paragraph, TrackMark } from '../src/core/docx/types'
 import { deleteRange, insertText, type RRun } from '../src/react/edit/rich'
-import { changeSpans, resolveRuns, trackEdit } from '../src/react/docx/track'
+import { changeSpans, madeHere, markHere, resolveRuns, trackEdit } from '../src/react/docx/track'
 
 const ME: TrackMark = { k: 'ins', author: 'Vy', date: '2026-11-08T10:00:00Z' }
 const para = (runs: Inline[], pid = 1): Paragraph => ({ t: 'p', ps: {}, runs, pid })
@@ -17,7 +17,8 @@ describe('tracking an edit', () => {
     const r = trackEdit([b], [n], '0', caret(9), caret(5), ME)
     expect(show(r.next[0])).toBe('Hello[+ big] world')
     const ins = r.next[0].runs[1] as Inline & { t: 'text' }
-    expect(ins.tc).toEqual({ k: 'ins', author: 'Vy', date: '2026-11-08T10:00:00Z' })
+    expect(ins.tc).toEqual(markHere({ k: 'ins', author: 'Vy', date: '2026-11-08T10:00:00Z' }))
+    expect(madeHere(ins.tc)).toBe(true)
     expect(r.sel).toEqual(caret(9))
   })
 
@@ -50,7 +51,7 @@ describe('tracking an edit', () => {
   })
 
   test('removing text I inserted removes it for real; others’ deletions stay', () => {
-    const b = para([t('ab'), { ...t('XY'), tc: { k: 'ins', author: 'Vy' } } as Inline, t('cd', 'del'), t('e')])
+    const b = para([t('ab'), { ...t('XY'), tc: markHere({ k: 'ins', author: 'Vy' }) } as Inline, t('cd', 'del'), t('e')])
     const n = para(deleteRange(b.runs as RRun[], 1, 6) as Inline[])
     const r = trackEdit([b], [n], '0', caret(1), { a: { pa: '0', o: 1 }, f: { pa: '0', o: 6 } }, ME)
     // "XY" (mine) is gone; "b" is deleted by me, "cd" stays deleted by Lan
@@ -119,7 +120,7 @@ describe('tracking an edit', () => {
   })
 
   test('a change goes on with one of mine only where they touch', () => {
-    const mine = (text: string, k: TrackMark['k'], s: number) => ({ ...t(text), tc: { ...at(s), k } }) as Inline
+    const mine = (text: string, k: TrackMark['k'], s: number) => ({ ...t(text), tc: markHere({ ...at(s), k }) }) as Inline
     const range = (a: number, f: number) => ({ a: { pa: '0', o: a }, f: { pa: '0', o: f } })
     const b = para([t('ab'), mine('X', 'del', 0), t('e')])
 
@@ -163,6 +164,23 @@ describe('tracking an edit', () => {
     const gone = para([t('Hell'), { ...t('o'), tc: { ...old, k: 'del' } } as Inline])
     const struck = trackEdit([gone], [para(deleteRange(gone.runs as RRun[], 3, 4) as Inline[])], '0', caret(3), caret(4), at(0)).next[0]
     expect([show(struck), dates(struck)]).toEqual(['Hel[-l][-o]', [at(0).date, old.date]])
+
+    // my insertion read from the file, taken out: gone for good, as in Word
+    const out = trackEdit([file], [para([t('tea')])], '0', caret(3), caret(4), at(0)).next[0]
+    expect(show(out)).toBe('tea')
+  })
+
+  test('a collaborator’s change under my name (no w:id, not made here) is theirs: not gone on with, not taken out for good', () => {
+    // (what a collaborator types comes as JSON: no id yet, and no mark of this editor)
+    const theirs: TrackMark = JSON.parse(JSON.stringify(markHere({ k: 'ins', author: 'Vy', date: '2026-11-08T09:00:00Z' })))
+    expect(madeHere(theirs)).toBe(false)
+    const shared = para([t('tea'), { ...t('m'), tc: theirs } as Inline])
+    const typed = trackEdit([shared], [para(insertText(shared.runs as RRun[], 4, 's') as Inline[])], '0', caret(5), caret(4), at(0)).next[0]
+    expect([show(typed), dates(typed)]).toEqual(['tea[+m][+s]', [theirs.date, at(0).date]])
+
+    const out = trackEdit([shared], [para([t('tea')])], '0', caret(3), caret(4), at(0)).next[0]
+    expect(show(out)).toBe('tea[-m]')
+    expect((out.runs[1] as { tc: TrackMark }).tc.ins).toEqual(theirs)
   })
 })
 

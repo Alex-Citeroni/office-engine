@@ -76,4 +76,38 @@ describe('docx tracked changes', () => {
     expect(show(ps.find((p) => show(p).startsWith('Hire'))!)).toBe('Hire the platform team')
     expect(v.errors).toEqual([])
   })
+
+  test('typed and struck out a second apart: one insertion and one deletion, as the editor carries its own marks along', async () => {
+    const v = await open('samples/sample.docx')
+    await v.btn('Track changes').click()
+    // the page's clock moves on a second at every reading: every key press is a second after the one before
+    const clock = (on: boolean) =>
+      v.page.evaluate((on) => {
+        const w = window as unknown as { Date: DateConstructor; __Date?: DateConstructor }
+        w.__Date ??= w.Date
+        const D = w.__Date
+        if (!on) return void (w.Date = D)
+        let t = D.now()
+        w.Date = class extends D {
+          constructor(...a: unknown[]) {
+            if (a.length) super(...(a as [number]))
+            else super((t += 1000))
+          }
+          static override now() {
+            return (t += 1000)
+          }
+        } as DateConstructor
+      }, on)
+    await v.selectText('Hire the platform team', 'end')
+    await clock(true)
+    await v.page.keyboard.type('xyz', { delay: 50 })
+    await v.selectText('Hire the platform', 'end')
+    await v.page.keyboard.press('Backspace')
+    await v.page.keyboard.press('Backspace')
+    await v.page.waitForTimeout(250)
+    await clock(false)
+    const ps = await docxParas((await v.save()).bytes)
+    expect(show(ps.find((p) => show(p).startsWith('Hire'))!)).toBe('Hire the platfo[-rm] team[+xyz]')
+    expect(v.errors).toEqual([])
+  })
 })
