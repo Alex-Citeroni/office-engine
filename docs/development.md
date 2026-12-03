@@ -163,7 +163,7 @@ A package whose version is already on npm is skipped; one that fails to publish 
 npm auth is [Trusted Publishing](https://docs.npmjs.com/trusted-publishers) (OIDC): the workflow uses no token secret. Each package trusts this repo and workflow, set up once with 2FA:
 
 ```sh
-for p in office-engine diagram mermaid plantuml graphviz markdown; do
+for p in office-engine diagram mermaid plantuml graphviz markdown convert; do
   npm trust github "@p10node/$p" --repo p10node/office-engine --file release.yml --allow-publish
 done
 ```

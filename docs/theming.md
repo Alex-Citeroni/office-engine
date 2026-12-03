@@ -160,7 +160,7 @@ A host `Select` can render its trigger and option icons with the exported `Icon`
 | Find                      | `find`, `findOn` (text matches), `findCell`, `findCellOn`, `findCellLine` (cell matches)                                                                                                                |
 | Files, people, connection | `kindDocx`, `kindXlsx`, `kindPptx`, `kindInk` (badges), `avatarInk` (text on a person's color), `statusIdle`, `statusLive`, `statusBusy`, `statusError`                                                 |
 | Slideshow                 | `presentBg`, `presentInk`                                                                                                                                                                               |
-| Paper                     | `page`, `pageInk`, `sheetInk`, `skeleton` (loading pages), `phBorder`, `phA`, `phB`, `phInk` (placeholders), `phOutline`, `phHint` (empty text boxes)                                                   |
+| Paper                     | `page`, `pageInk`, `sheetInk`, `sheetLink` (addresses in cells), `skeleton` (loading pages), `phBorder`, `phA`, `phB`, `phInk` (placeholders), `phOutline`, `phHint` (empty text boxes)                 |
 | Source editor, code view  | `srcBg`, `srcGutter`, `srcSel`, `srcFont`, `srcComment`, `srcKeyword`, `srcString`, `srcOperator`, `srcNumber`, `srcHeading`, `srcAttr`, `srcTag`, `srcMeta`, `srcFunction`, `srcType`                  |
 | Code on the page          | `codeComment`, `codeKeyword`, `codeString`, `codeOperator`, `codeNumber`, `codeAttr`, `codeTag`, `codeMeta`, `codeFunction`, `codeType`                                                                 |
 
