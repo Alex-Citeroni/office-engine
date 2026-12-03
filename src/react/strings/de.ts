@@ -171,6 +171,8 @@ export const de: Strings = {
     editLink: 'Link bearbeiten',
     linkPlaceholder: 'https://…',
     openLink: 'Link öffnen',
+    copyLink: 'Link kopieren',
+    linkCopied: 'Link kopiert',
     editLinkMenu: 'Link bearbeiten…',
     insertLinkMenu: 'Link einfügen…',
     removeLink: 'Link entfernen',
