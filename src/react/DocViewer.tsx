@@ -763,7 +763,17 @@ function Viewer(props: DocViewerProps) {
             </button>
           )}
           {client && canSave && ((editing && !readOnly) || dirty) && (
-            <button type="button" className={dirty ? 'de-mode de-save-dirty' : 'de-mode'} disabled={saving} onClick={() => void save()} title={t.bar.saveTitle}>
+            // a click leaves the focus in the document (as the toolbar's buttons do), so Ctrl/⌘+Z goes on undoing there;
+            // aria-disabled, not disabled, while it saves: a disabled button loses the focus to the page, out of the viewer
+            // (a second save is refused by saveFile itself)
+            <button
+              type="button"
+              className={dirty ? 'de-mode de-save-dirty' : 'de-mode'}
+              aria-disabled={saving}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void save()}
+              title={t.bar.saveTitle}
+            >
               <Icon name="save" size={16} />
               {saving ? t.bar.saving : dirty || onSave ? t.bar.save : t.bar.download}
             </button>
