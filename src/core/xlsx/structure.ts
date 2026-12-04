@@ -6,6 +6,7 @@ import { shiftFormula, translateFormula, translator } from './formula'
 import type { ColInfo, Merge, Range, RowAttrs } from './types'
 import type { Shift } from './follow'
 import { MAX_COL, MAX_ROWS, T_EMPTY, type FilterCol, type SheetData } from './workbook'
+import { shiftValidations, type DataValidation } from './validation'
 
 export interface Snapshot {
   rows: (unknown[] | undefined)[]
@@ -22,6 +23,7 @@ export interface Snapshot {
   frozen: { rows: number; cols: number }
   filter?: Merge
   filterCols: Map<number, FilterCol>
+  validations: DataValidation[]
 }
 
 /**
@@ -47,6 +49,8 @@ export function snapshot(d: SheetData): Snapshot {
     frozen: { ...d.frozen },
     filter: d.filter && { ...d.filter },
     filterCols: new Map(d.filterCols),
+    // (a validation is never changed in place: the list is)
+    validations: d.validations,
   }
 }
 
@@ -66,6 +70,8 @@ export function restore(d: SheetData, s: Snapshot) {
   d.frozen = { ...s.frozen }
   d.filter = s.filter && { ...s.filter }
   d.filterCols = new Map(s.filterCols)
+  if (d.validations !== s.validations) d.dirtyValidations = true
+  d.validations = s.validations
   d.structural = true
   d.dirtyCols = d.dirtyMerges = d.dirtyView = d.dirtyFilter = true
 }
@@ -282,6 +288,10 @@ export function shiftSheet(d: SheetData, sheetName: string, axis: 'row' | 'col',
   if (axis === 'row' && d.frozen.rows > at) d.frozen = { ...d.frozen, rows: Math.max(0, d.frozen.rows + (delta > 0 ? delta : Math.max(delta, at - d.frozen.rows))) }
   if (axis === 'col' && d.frozen.cols > at) d.frozen = { ...d.frozen, cols: Math.max(0, d.frozen.cols + (delta > 0 ? delta : Math.max(delta, at - d.frozen.cols))) }
   if (d.filter) shiftFilter(d, axis, at, delta)
+  if (d.validations.length) {
+    d.validations = shiftValidations(d.validations, sheetName, { axis, at, delta })
+    d.dirtyValidations = true
+  }
   d.structural = true
   d.dirtyMerges = true
   d.dirtyView = true

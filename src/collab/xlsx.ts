@@ -86,7 +86,7 @@ export class XlsxCollab implements Adapter<XOp> {
       case 'xlsx.set': {
         // (the locale goes with the op: each replica, and a server replaying the log, reads the numbers as typed)
         const locale = inputLocale((a[2] as SetOptions | undefined)?.locale)
-        return this.local({ t: 'set', id: this.id(), sheet: this.path(a[0]), cells: a[1], ...(locale ? { locale } : {}) })
+        return this.local({ t: 'set', id: this.id(), sheet: this.path(a[0]), cells: a[1], ...(locale ? { locale } : {}), ...((a[2] as SetOptions | undefined)?.validate ? { validate: true } : {}) })
       }
       case 'xlsx.format':
         return this.local({ t: 'fmt', id: this.id(), sheet: this.path(a[0]), range: a[1], patch: a[2] })
@@ -131,7 +131,15 @@ export class XlsxCollab implements Adapter<XOp> {
     if (this.undoStack.length > 200) this.undoStack.shift()
     this.redoStack = []
     this.publishHistory()
-    return this.submit!(op)
+    return this.submit!(op).catch((e) => {
+      // refused here (a value its cell's list does not take, a sort over merged cells): nothing was done, nothing to undo
+      const at = this.undoStack.findIndex((u) => u.kind === 'op' && u.id === op.id)
+      if (at >= 0) {
+        this.undoStack.splice(at, 1)
+        this.publishHistory()
+      }
+      throw e
+    })
   }
 
   private history(from: UndoEntry[], to: UndoEntry[], which: 'prev' | 'next'): Promise<unknown> {
@@ -159,6 +167,14 @@ export class XlsxCollab implements Adapter<XOp> {
 
   async apply(op: XOp, kind: 'local' | 'replay' | 'remote'): Promise<ApplyResult> {
     if (op.t === 'comment') return applyComment(this.client, op)
+    if (kind === 'local' && op.t === 'set' && op.validate) {
+      delete op.validate
+      // what is typed here where a list says which values a cell takes: refused before it is shared (what the room
+      // sends was let through where it was typed)
+      const sheet = this.meta.sheets.findIndex((s) => s.path === op.sheet)
+      const no = sheet < 0 ? null : await this.client.direct('xlsx.refused', sheet, op.cells, op.locale ? { locale: op.locale } : undefined)
+      if (no) throw new Error(no.title ? `${no.title}: ${no.message}` : no.message)
+    }
     const { res, rec } = await this.client.direct('collab.xlsx.apply', op)
     // a sort goes to the room with the order it made here: the same rows move for everyone (see `transformX`)
     if (kind === 'local' && op.t === 'sheet' && op.op.op === 'sort' && !op.op.order && res?.sorted) op.op = { ...op.op, order: res.sorted }
