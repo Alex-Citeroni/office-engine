@@ -22,7 +22,7 @@ import { loadDelimited, type DelimitedImport } from './import'
 import { tsvCell } from './clip'
 import { compare } from './formula/values'
 import type { Value } from './formula'
-import { followParts, followSheetTail, renameInCharts, sheetTail, type PartEdit } from './follow'
+import { followNodes, followParts, followSheetTail, renameInCharts, sheetTail, type PartEdit } from './follow'
 import {
   colAt, colName, DEFAULT_STYLES_PART, ownRow, MAX_COL, MAX_ROWS, parseRef, rowSizesOf, SheetData, stylesPartOf, T_BOOL, T_DATE, T_EMPTY, T_ERR, T_NUM, T_SST,
   T_STR, XlsxWorkbook, type ListItem,
@@ -2524,8 +2524,9 @@ class RowPatcher {
   private tailFix(tail: string): string {
     const d = this.d
     // filters, links, validations, conditional formats: with the rows / columns that moved, the sheets that were renamed
+    const source = tail
     tail = followSheetTail(tail, d.shifts, d.renames, this.sheetName)
-    if (d.dirtyValidations) tail = this.validationsFix(tail)
+    if (d.dirtyValidations) tail = this.validationsFix(tail, source)
     if (!d.dirtyMerges && !d.structural) return tail
     const P = this.P
     const ms = d.merges
@@ -2538,16 +2539,19 @@ class RowPatcher {
   }
 
   /**
-   * The sheet's <dataValidations> as the model has them: every validation with the attributes and the formulas the
-   * file gave it, on the cells it is on now. (The ones a newer Excel keeps in the extension list are not read: they
-   * stay as they are.)
+   * The sheet's <dataValidations> as the model has them, in the place of those of `tail`. `source`: the tail as the file
+   * has it, whose elements the rules that were read keep. (The ones a newer Excel keeps in the extension list are not
+   * read: they stay as they are.)
    */
-  private validationsFix(tail: string): string {
-    const at = tailAfter(tail, 'sheetCalcPr|sheetProtection|protectedRanges|scenarios|autoFilter|sortState|dataConsolidate|customSheetViews|mergeCells|phoneticPr|conditionalFormatting')
-    const had = /^\s*<([\w.-]+:)?dataValidations\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?:\/>|>[\s\S]*?<\/\1dataValidations>)/.exec(tail.slice(at))
-    const attrs = had ? had[2].replace(/\scount=(?:"[^"]*"|'[^']*')/, '').trimEnd() : ''
-    const xml = validationsXml(this.d.validations, had ? (had[1] ?? '') : this.P, attrs)
-    return tail.slice(0, at) + xml + tail.slice(at + (had?.[0].length ?? 0))
+  private validationsFix(tail: string, source: string): string {
+    const find = (xml: string) => {
+      const at = tailAfter(xml, 'sheetCalcPr|sheetProtection|protectedRanges|scenarios|autoFilter|sortState|dataConsolidate|customSheetViews|mergeCells|phoneticPr|conditionalFormatting')
+      return { at, text: /^\s*<([\w.-]+:)?dataValidations\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/\1dataValidations>)/.exec(xml.slice(at))?.[0] ?? '' }
+    }
+    const was = find(source).text
+    const now = find(tail)
+    const xml = validationsXml(this.d.validations, this.P, was ? rootEl(parseRaw(was)) : undefined, (n) => followNodes(n, this.d.shifts, this.d.renames, this.sheetName))
+    return tail.slice(0, now.at) + xml + tail.slice(now.at + now.text.length)
   }
 
   /** feeds decoded text; returns what can be written so far */

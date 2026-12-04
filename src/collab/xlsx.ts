@@ -41,6 +41,8 @@ export class XlsxCollab implements Adapter<XOp> {
   onPresence?: (p: XlsxPresence) => void
   private undoStack: UndoEntry[] = []
   private redoStack: UndoEntry[] = []
+  /** operations made here that changed nothing */
+  private idle = new WeakSet<XOp>()
   private offLocal: () => void
 
   constructor(private client: DocumentClient) {
@@ -124,22 +126,33 @@ export class XlsxCollab implements Adapter<XOp> {
   }
 
   private local(op: XOp): Promise<unknown> {
+    let entry: UndoEntry | undefined
     if (op.t === 'sheet' && (op.op.op === 'insertRows' || op.op.op === 'insertCols')) {
       const del: SheetOp = { op: op.op.op === 'insertRows' ? 'deleteRows' : 'deleteCols', at: op.op.at, n: op.op.n }
-      this.undoStack.push({ kind: 'inverse', sheet: op.sheet, undo: del, redo: op.op })
-    } else if (!isStructural(op)) this.undoStack.push({ kind: 'op', id: op.id })
+      entry = { kind: 'inverse', sheet: op.sheet, undo: del, redo: op.op }
+    } else if (!isStructural(op)) entry = { kind: 'op', id: op.id }
+    if (entry) this.undoStack.push(entry)
     if (this.undoStack.length > 200) this.undoStack.shift()
-    this.redoStack = []
+    const redo = this.redoStack
+    const cleared: UndoEntry[] = (this.redoStack = [])
     this.publishHistory()
-    return this.submit!(op).catch((e) => {
-      // refused here (a value its cell's list does not take, a sort over merged cells): nothing was done, nothing to undo
-      const at = this.undoStack.findIndex((u) => u.kind === 'op' && u.id === op.id)
-      if (at >= 0) {
-        this.undoStack.splice(at, 1)
-        this.publishHistory()
-      }
-      throw e
-    })
+    // refused here (a value its cell's list does not take, a sort over merged cells), or without effect (a list taken
+    // away where there is none): nothing to undo, and what could be redone still can
+    const nothing = () => {
+      if (entry && this.undoStack.includes(entry)) this.undoStack.splice(this.undoStack.indexOf(entry), 1)
+      if (this.redoStack === cleared && !cleared.length) this.redoStack = redo
+      this.publishHistory()
+    }
+    return this.submit!(op).then(
+      (r) => {
+        if (this.idle.delete(op)) nothing()
+        return r
+      },
+      (e) => {
+        nothing()
+        throw e
+      },
+    )
   }
 
   private history(from: UndoEntry[], to: UndoEntry[], which: 'prev' | 'next'): Promise<unknown> {
@@ -176,6 +189,7 @@ export class XlsxCollab implements Adapter<XOp> {
       if (no) throw new Error(no.title ? `${no.title}: ${no.message}` : no.message)
     }
     const { res, rec } = await this.client.direct('collab.xlsx.apply', op)
+    if (kind === 'local' && rec === null && !isStructural(op)) this.idle.add(op)
     // a sort goes to the room with the order it made here: the same rows move for everyone (see `transformX`)
     if (kind === 'local' && op.t === 'sheet' && op.op.op === 'sort' && !op.op.order && res?.sorted) op.op = { ...op.op, order: res.sorted }
     // the view follows a collaborator's rows / columns with its selection and the cell being typed in
