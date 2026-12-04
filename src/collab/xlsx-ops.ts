@@ -204,9 +204,17 @@ function overSort(op: XOp, range: Range, order: number[]): XOp {
   return op
 }
 
+const refilters = (o: SheetOp) => o.op === 'filter' || o.op === 'filterBy' || o.op === 'sort'
+
 /** `op` adjusted to apply after `prior` (deterministic) */
 export function transformX(op: XOp, prior: XOp): XOp | null {
   if (op.t === 'comment') return transformComment(op, prior)
+  // The rows a filter hid where it was made are not those of both filters, nor of the rows sorted: every replica works them
+  // out from the cells.
+  if (prior.t === 'sheet' && refilters(prior.op) && op.t === 'sheet' && op.sheet === prior.sheet && op.op.op === 'filterBy' && op.op.hidden) {
+    const { hidden: _h, ...rest } = op.op
+    op = { ...op, op: rest }
+  }
   if (prior.t === 'sheet' && prior.op.op === 'sort' && prior.op.order && 'sheet' in op && op.sheet === prior.sheet) return overSort(op, prior.op.range, prior.op.order)
   if (prior.t === 'book') {
     if (prior.op.op === 'delete' && 'sheet' in op && op.sheet === prior.op.path) return null

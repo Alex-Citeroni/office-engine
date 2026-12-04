@@ -394,6 +394,8 @@ export const de: Strings = {
     sortRangeDesc: (col: string) => `Bereich nach ${col} sortieren, Z → A`,
     filterOn: 'Filter erstellen',
     filterOff: 'Filter entfernen',
+    filterTable: 'Diese Zellen gehören zu einer Tabelle, die ihren eigenen Filter hat.',
+    filterDelete: 'Die gefilterten Zeilen liegen in zu vielen getrennten Blöcken, um sie auf einmal zu löschen: weniger Zeilen auswählen',
     filterColumn: (col: string) => `Spalte ${col} filtern`,
     filterColumnOn: (col: string) => `Spalte ${col} ist gefiltert`,
     filterSearch: 'Werte suchen',

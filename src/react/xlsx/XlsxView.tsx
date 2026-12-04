@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode } from 'react'
 import type { BookOp, CellDetail, CellInput, CellLink, CellOut, CellValidation, ClipCell, FilterValues, FindMatch, FindOptions, FmtPatch, ListValues, Merge, Range, SheetFilter, SheetOp, SheetProgress, TextRun, WorkbookMeta, XlsxClip, XlsxEditResult } from '../../core/xlsx/types'
+import { TABLE_FILTER } from '../../core/xlsx/types'
 import { parseTsv, shiftedClip, tsvCell } from '../../core/xlsx/clip'
 import { colName, MAX_ROWS } from '../../core/xlsx/workbook'
 import { detectSeparator, parseCsv } from '../../core/convert'
@@ -1517,7 +1518,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
       console.error('[office-engine]', e)
       const said = (e as Error).message
       // (the file's own message is said as it is)
-      setToast(said.endsWith(LIST_REFUSED) ? said.slice(0, -LIST_REFUSED.length) + str.xlsx.listRefused : said)
+      setToast(said === TABLE_FILTER ? str.xlsx.filterTable : said.endsWith(LIST_REFUSED) ? said.slice(0, -LIST_REFUSED.length) + str.xlsx.listRefused : said)
     }
   }
 
@@ -2023,7 +2024,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
       .then(async (data) => {
         if (local === null) await navigator.clipboard.writeText(data.text)
         store.clip = { text: local ?? data.text, data, cut }
-        if (cut) await sheetOp({ op: 'clear', range })
+        if (cut) await sheetOp({ op: 'clear', range, hidden: true })
       })
       .catch((err: Error) => setToast(local === null && err.name === 'NotAllowedError' ? str.xlsx.clipboardCopyBlocked : err.message))
   }
@@ -2485,7 +2486,21 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
       },
     )
   }
+  /** the selected rows deleted: the ones the filter hides among them stay */
+  const deleteShown = async (f: Range) => {
+    const runs: [number, number][] = []
+    for (let r = rect.r0; r <= rect.r1; r++) {
+      if (r > f.r0 && r <= f.r1 && rowAxis.size(r) === 0) continue
+      const last = runs[runs.length - 1]
+      if (last && last[1] === r - 1) last[1] = r
+      else runs.push([r, r])
+    }
+    // (each is a step of Undo, which keeps 200)
+    if (runs.length > 100) return setToast(str.xlsx.filterDelete)
+    for (const [a, b] of runs.reverse()) await sheetOp({ op: 'deleteRows', at: a, n: b - a + 1 })
+  }
   const rowsOp = (k: string) => {
+    if (k === 'delRow' && s.filter) return void deleteShown(s.filter.range)
     const nr = rect.r1 - rect.r0 + 1
     const nc = rect.c1 - rect.c0 + 1
     const ops: Record<string, SheetOp> = {
