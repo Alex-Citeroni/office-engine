@@ -130,6 +130,21 @@ describe('xlsx: filter', () => {
     expect(v.errors).toEqual([])
   })
 
+  test('rows deleted from a filtered selection are those it shows', async () => {
+    const v = await open({ tail: FILE, hidden: [3, 5, 6, 7] })
+    await button(v, 1).waitFor()
+    await v.selectRange('A2', 'A4')
+    const p = await v.cellPoint('A2')
+    await v.page.mouse.click(p.x, p.y, { button: 'right' })
+    await v.page.locator('.de-ctx').getByText(/^Delete row/).click()
+    await v.page.waitForTimeout(400)
+    const saved = await v.save()
+    const zip = await ZipArchive.open(new BlobSource(new Blob([new Uint8Array(saved.bytes)])))
+    const xml = await zip.text('xl/worksheets/sheet1.xml')
+    expect([...xml.matchAll(/<c r="A\d+"[^>]*><is><t[^>]*>([^<]*)/g)].map((m) => m[1])).toEqual(['Fruit', 'Banana', 'Lemon', 'Lime', 'Plum'])
+    expect(v.errors).toEqual([])
+  })
+
   test('in German', async () => {
     const v = await open({ tail: FILE, texts: 'de', hidden: [3, 5, 6, 7] })
     await button(v, 1).waitFor()

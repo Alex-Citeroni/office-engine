@@ -408,6 +408,8 @@ export const en = {
     sortRangeDesc: (col: string) => `Sort range by ${col}, Z → A`,
     filterOn: 'Create a filter',
     filterOff: 'Remove filter',
+    filterTable: 'These cells are part of a table, which has a filter of its own.',
+    filterDelete: 'The filtered rows are in too many separate blocks to delete at once: select fewer rows',
     filterColumn: (col: string) => `Filter column ${col}`,
     filterColumnOn: (col: string) => `Column ${col} is filtered`,
     filterSearch: 'Search values',

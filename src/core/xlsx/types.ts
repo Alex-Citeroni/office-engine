@@ -244,7 +244,8 @@ export type SheetOp =
   | { op: 'freeze'; rows: number; cols: number }
   | { op: 'fill'; range: Range; dir: 'down' | 'right' }
   /** clears the contents of every cell of the range (the rows not shown yet included); formats stay */
-  | { op: 'clear'; range: Range }
+  /** `hidden`: the rows the sheet's filter hides are cleared too (the cells were cut) */
+  | { op: 'clear'; range: Range; hidden?: boolean }
   /**
    * Writes copied cells (`xlsx.copy`) with their top left at that of `range`: values, formats, formulas. `from`: where
    * they were copied; `moved`: they were cut (and cleared there): references to them follow them here.
@@ -292,3 +293,6 @@ export interface FindMatch {
   /** text the match was found in (value or formula) */
   text: string
 }
+
+/** what is said of a filter put over the cells of a table (the view says it in its language) */
+export const TABLE_FILTER = 'These cells are part of a table, which has a filter of its own.'

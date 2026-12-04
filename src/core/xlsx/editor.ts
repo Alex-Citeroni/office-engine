@@ -27,6 +27,7 @@ import {
   T_SST, T_STR, XlsxWorkbook, type FilterCol,
 } from './workbook'
 import { quoteSheet } from './formula/refs'
+import { TABLE_FILTER } from './types'
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
@@ -1267,7 +1268,7 @@ export class XlsxEditor {
           d.dirtyView = true
         })
       case 'clear':
-        return this.clear(sheet, d, op.range)
+        return this.clear(sheet, d, op.range, op.hidden)
       case 'paste':
         return this.paste(sheet, d, op)
       case 'fill':
@@ -1320,6 +1321,9 @@ export class XlsxEditor {
       // (the rows and columns the sheet has: a whole column selected is filtered as far as its cells go)
       next = R ? { r0: R.r0, c0: R.c0, r1: Math.max(R.r0, Math.min(R.r1, last)), c1: Math.max(R.c0, Math.min(R.c1, Math.max(d.maxCol, R.c0))) } : undefined
       if (!was && !next) return { sheet, range: { r0: 0, c0: 0, r1: 0, c1: 0 } }
+      // (a table's filter is its own part's: the cells of one cannot be under the sheet's too)
+      const on = this.wb.sheets[sheet]?.name
+      if (next && this.wb.tables.some((t) => t.sheet === on && t.r1 >= next!.r0 && t.r0 <= next!.r1 && t.c1 >= next!.c0 && t.c0 <= next!.c1)) throw new Error(TABLE_FILTER)
       cols = new Map()
       range = { r0: Math.min(was?.r0 ?? Infinity, next?.r0 ?? Infinity), c0: 0, r1: Math.max(was?.r1 ?? 0, next?.r1 ?? 0), c1: Math.max(d.maxCol, 0) }
     } else {
@@ -1346,20 +1350,9 @@ export class XlsxEditor {
       }
     }
     const before = layoutState(d)
-    const set = (r: number, hidden: boolean) => {
-      const cur = d.rowAttrs.get(r)
-      if (!!cur?.hidden === hidden) return
-      if (hidden) d.rowAttrs.set(r, { ...(cur ?? {}), hidden: true })
-      else {
-        const { hidden: _h, ...rest } = cur!
-        if (rest.ht !== undefined || rest.x) d.rowAttrs.set(r, rest)
-        else d.rowAttrs.delete(r)
-      }
-      d.dirtyRows.add(r)
-    }
-    if (op.op === 'filterBy') for (let i = 0; i < n; i++) set(was!.r0 + 1 + i, !!hide[i])
+    if (op.op === 'filterBy') for (let i = 0; i < n; i++) hideRow(d, was!.r0 + 1 + i, !!hide[i])
     // the filter taken off, or put elsewhere: the rows it hid show again (a filter put on hides none yet, and shows none)
-    else if (was) for (let r = was.r0 + 1; r <= was.r1; r++) set(r, false)
+    else if (was) for (let r = was.r0 + 1; r <= was.r1; r++) hideRow(d, r, false)
     d.filter = next && { ...next }
     d.filterCols = cols
     d.dirtyFilter = true
@@ -1481,13 +1474,14 @@ export class XlsxEditor {
 
   /**
    * Clears the contents of every cell of `range` (formats stay), in one undo step. Every cell: also those of rows
-   * the view has not shown yet (a whole column selected, the whole sheet).
+   * the view has not shown yet (a whole column selected, the whole sheet). Those the filter hides keep theirs, unless
+   * `hidden` says so too.
    */
-  private async clear(sheet: number, d: SheetData, range: Range): Promise<XlsxEditResult> {
+  private async clear(sheet: number, d: SheetData, range: Range, hidden = false): Promise<XlsxEditResult> {
     const R = this.used(d, range)
     const inputs: CellInput[] = []
     const scan = (r: number, row: unknown[] | undefined) => {
-      if (!row) return
+      if (!row || (!hidden && filteredOut(d, r))) return
       for (let k = 0; k < row.length; k += 4) {
         const c = row[k] as number
         if (c < R.c0 || c > R.c1) continue
@@ -1659,7 +1653,7 @@ export class XlsxEditor {
    * Sorts the rows of `range` by column `col`, in Excel's order: numbers, then text (as it compares in formulas: by
    * letters, not by character codes; "item10" before "item2"), then FALSE and TRUE, then errors; cells without
    * anything last, in either direction. The cells are moved (see `Change.sort`), formulas reading their own row
-   * with them, comments with their cells.
+   * with them, comments with their cells. The rows the sheet's filter hides stay where they are.
    */
   private sort(sheet: number, d: SheetData, range: Range, col: number, desc: boolean, given?: number[]): XlsxEditResult {
     expandShared(d)
@@ -1693,8 +1687,10 @@ export class XlsxEditor {
       if (rank[i] === 1 && vals[i] === '') rank[i] = 4
     }
     const order = fixed ?? Array.from({ length: n }, (_, i) => i)
-    if (!fixed)
-      order.sort((x, y) => {
+    if (!fixed) {
+      const shown = order.filter((i) => !filteredOut(d, range.r0 + i))
+      const to = shown.slice()
+      shown.sort((x, y) => {
         const a = rank[x]
         const b = rank[y]
         if (a !== b) return a === 4 ? 1 : b === 4 ? -1 : desc ? b - a : a - b
@@ -1702,6 +1698,8 @@ export class XlsxEditor {
         const k = compare(vals[x], vals[y])
         return desc ? -k : k
       })
+      to.forEach((i, k) => (order[i] = shown[k]))
+    }
     const sorted = n <= SORT_ORDER_MAX ? { sorted: order } : {}
     if (order.every((x, i) => x === i)) return { sheet, range, ...sorted }
     // the formulas of the range as they are, and as they are in the rows they go to
@@ -1721,12 +1719,29 @@ export class XlsxEditor {
     }
     const cm = this.sortComments(this.wb.sheets[sheet].path, range, at)
     this.moveRows(d, range, order, before, after)
-    const ch: Change = { sheet, cells: [], range, sort: { order, before, after }, cm }
+    const lay = this.sortHidden(d, range, order)
+    const ch: Change = { sheet, cells: [], range, sort: { order, before, after }, cm, lay, filtered: !!lay }
     this.undoStack.push(ch)
     if (this.undoStack.length > 200) this.undoStack.shift()
     this.redoStack = []
     if (before.length) this.formulaTouched = true
-    return { sheet, range, recalc: this.recalcAll(), ...sorted }
+    return { sheet, range, recalc: this.recalcAll(), ...(lay ? { layout: this.layout(sheet) } : {}), ...sorted }
+  }
+
+  /**
+   * An order made where the filter hid other rows (in a room, someone filtered at the same moment) moves rows that are
+   * hidden here: the cells a criterion reads take with them whether their row is hidden.
+   */
+  private sortHidden(d: SheetData, range: Range, order: number[]): Change['lay'] {
+    const was = order.map((_, i) => filteredOut(d, range.r0 + i))
+    const f = d.filter
+    if (!f || ![...d.filterCols.keys()].some((c) => c >= range.c0 && c <= range.c1) || order.every((x, i) => was[x] === was[i])) return undefined
+    const before = layoutState(d)
+    order.forEach((x, i) => {
+      const r = range.r0 + i
+      if (r > f.r0 && r <= f.r1) hideRow(d, r, was[x])
+    })
+    return { before, after: layoutState(d) }
   }
 
   /**
@@ -2027,10 +2042,13 @@ export class XlsxEditor {
    * filter's cells, as Excel writes it: set with a filter put on or moved here, taken away with one taken off.
    */
   private filterNames(root: RNode, P: string) {
+    // (`localSheetId` counts the sheets the workbook lists, chart sheets too)
+    const listed = kidsOf(kidOf(root, 'sheets'), 'sheet').map((s) => (getAttr(s, 'name') ?? '').toLowerCase())
     for (const [index, d] of this.wb.sheetsData) {
       if (!d.dirtyFilter) continue
+      const local = String(listed.indexOf(this.wb.sheets[index].name.toLowerCase()))
       let dn = kidOf(root, 'definedNames')
-      const own = kidsOf(dn, 'definedName').find((n) => getAttr(n, 'name') === '_xlnm._FilterDatabase' && getAttr(n, 'localSheetId') === String(index))
+      const own = kidsOf(dn, 'definedName').find((n) => getAttr(n, 'name') === '_xlnm._FilterDatabase' && getAttr(n, 'localSheetId') === local)
       const f = d.filter
       if (!f) {
         if (!dn || !own) continue
@@ -2048,7 +2066,7 @@ export class XlsxEditor {
         dn = el(P + 'definedNames')
         setOrdered(root, dn, 'definedNames', WB_ORDER)
       }
-      dn.c.push(el(P + 'definedName', { name: '_xlnm._FilterDatabase', localSheetId: String(index), hidden: '1' }, [text]))
+      dn.c.push(el(P + 'definedName', { name: '_xlnm._FilterDatabase', localSheetId: local, hidden: '1' }, [text]))
       dn.self = false
     }
   }
@@ -2360,6 +2378,21 @@ function layoutState(d: SheetData): LayoutState {
   }
 }
 
+/** whether the sheet's filter has row `r` hidden */
+const filteredOut = (d: SheetData, r: number) => !!d.filter && r > d.filter.r0 && r <= d.filter.r1 && !!d.rowAttrs.get(r)?.hidden
+
+function hideRow(d: SheetData, r: number, hidden: boolean) {
+  const cur = d.rowAttrs.get(r)
+  if (!!cur?.hidden === hidden) return
+  if (hidden) d.rowAttrs.set(r, { ...(cur ?? {}), hidden: true })
+  else {
+    const { hidden: _h, ...rest } = cur!
+    if (rest.ht !== undefined || rest.x) d.rowAttrs.set(r, rest)
+    else d.rowAttrs.delete(r)
+  }
+  d.dirtyRows.add(r)
+}
+
 function filterState(d: SheetData): LayoutState['filter'] {
   return d.filter ? { range: { ...d.filter }, cols: [...d.filterCols] } : null
 }
@@ -2630,7 +2663,7 @@ class RowPatcher {
         .map(([c, crit]) => {
           const id = c - f.c0
           if ('kept' in crit) return (kept.get(crit.kept) ?? '').replace(/(\scolId=)(["'])\d+\2/, `$1"${id}"`)
-          const vals = crit.shown.filter((v) => v !== '').map((v) => `<${P}filter val="${escAttr(v)}"/>`)
+          const vals = crit.shown.filter((v) => v !== '').map((v) => `<${P}filter val="${escAttr(v).replace(/[\t\n\r]/g, (x) => `&#${x.charCodeAt(0)};`)}"/>`)
           return `<${P}filterColumn colId="${id}"><${P}filters${vals.length < crit.shown.length ? ' blank="1"' : ''}>${vals.join('')}</${P}filters></${P}filterColumn>`
         })
         .join('')

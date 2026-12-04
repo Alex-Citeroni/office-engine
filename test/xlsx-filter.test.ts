@@ -184,6 +184,54 @@ describe('xlsx filter', () => {
     expect(layoutHidden(fit)).toEqual([1, 2, 3, 4, 6])
   })
 
+  test('a filter is not put over the cells of a table, which has its own', async () => {
+    const table =
+      '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Fruit" displayName="Fruit" ref="A1:C7"><autoFilter ref="A1:C7"/>' +
+      '<tableColumns count="3"><tableColumn id="1" name="Fruit"/><tableColumn id="2" name="Color"/><tableColumn id="3" name="Qty"/></tableColumns></table>'
+    const rels = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>'
+    const o = await open('<tableParts count="1"><tablePart r:id="rId1"/></tableParts>', { parts: { 'xl/tables/table1.xml': table, 'xl/worksheets/_rels/sheet1.xml.rels': rels } })
+    expect(op(o, { op: 'filter', range: ALL })).rejects.toThrow(/part of a table/)
+    expect(op(o, { op: 'filter', range: { r0: 6, c0: 2, r1: 9, c1: 5 } })).rejects.toThrow(/part of a table/)
+    expect(await (await o.save()).text('xl/worksheets/sheet1.xml')).not.toContain('ref="A1:C7"')
+  })
+
+  test('sorting and clearing act on the rows the filter shows; cells that were cut go all', async () => {
+    const o = await open()
+    const body = { r0: 1, c0: 0, r1: 6, c1: 2 }
+    const fruit = () => Promise.all([1, 2, 3, 4, 5, 6].map((r) => o.shown(0, r, 0)))
+    await op(o, { op: 'filter', range: ALL })
+    await op(o, { op: 'filterBy', col: 1, shown: ['Red', 'Green'] })
+    const sorted = await op(o, { op: 'sort', range: body, col: 2, desc: true })
+    expect(sorted.sorted).toEqual([2, 1, 4, 3, 0, 5])
+    expect(await fruit()).toEqual(['Cherry', 'Banana', 'Lime', 'Lemon', 'Apple', 'Plum'])
+    expect(hiddenRows(await (await o.save()).text('xl/worksheets/sheet1.xml'))).toEqual([3, 5, 7])
+    await op(o, { op: 'clear', range: body })
+    expect(await fruit()).toEqual(['', 'Banana', '', 'Lemon', '', 'Plum'])
+    await o.engine.call('xlsx.undo', [])
+    await o.engine.call('xlsx.undo', [])
+    expect(await fruit()).toEqual(['Apple', 'Banana', 'Cherry', 'Lemon', 'Lime', 'Plum'])
+    // an order made where other rows were hidden: the rows go with their cells
+    const given = await op(o, { op: 'sort', range: body, col: 0, order: [5, 4, 3, 2, 1, 0] })
+    expect(layoutHidden(given)).toEqual([1, 3, 5])
+    const undone: any = await o.engine.call('xlsx.undo', [])
+    expect(layoutHidden(undone)).toEqual([2, 4, 6])
+    await op(o, { op: 'clear', range: body, hidden: true })
+    expect(await fruit()).toEqual(['', '', '', '', '', ''])
+  })
+
+  test('with a chart sheet before it, the name of the filter is of its own sheet; a value of several lines is found again', async () => {
+    const grid = GRID.map((r, i) => (i === 1 ? ['Apple', 'Red\nripe', 3] : r))
+    const o = await openBook(await book({ sheets: [{ name: 'Chart', kind: 'chartsheet' }, { name: 'Data', rows: rows(grid) }] }))
+    await op(o, { op: 'filter', range: ALL })
+    await op(o, { op: 'filterBy', col: 1, shown: ['Red\nripe'] })
+    const saved = await o.save()
+    expect(await saved.text('xl/workbook.xml')).toContain('<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">Data!$A$1:$C$7</definedName>')
+    const again = await openBook(saved.blob)
+    expect(((await again.engine.call('xlsx.filterValues', [0, 1])) as any).shown).toEqual(['Red\nripe'])
+    await op(o, { op: 'filter', range: null })
+    expect(await (await o.save()).text('xl/workbook.xml')).not.toContain('_FilterDatabase')
+  })
+
   test('SUBTOTAL leaves the filtered rows out as soon as they are', async () => {
     const o = await open('', {}, [...GRID, [null, null, { f: 'SUBTOTAL(9,C2:C7)', v: 69 }]])
     await op(o, { op: 'filter', range: ALL })
