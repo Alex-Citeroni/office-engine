@@ -235,6 +235,8 @@ class SheetHandler implements SaxHandler {
   private capture = 0 // 1 v, 2 f, 3 inline t, 4 / 5 the formulas of a validation
   /** the <dataValidation> being read */
   private dv?: DataValidation
+  /** the validations seen so far, those left out too */
+  private dvs = 0
   private fShared = -1
   private fArray = ''
   private cm = 0
@@ -409,10 +411,11 @@ class SheetHandler implements SaxHandler {
         if (a.ref && this.d.links.length < MAX_LINKS) this.d.links.push({ ref: a.ref, rid: a['r:id'] || undefined, location: a.location || undefined, tooltip: a.tooltip || undefined })
         return true
       case 'dataValidation': {
+        const n = this.dvs++
         const { sqref, ...rest } = a
         const ranges = sqref ? parseSqref(sqref) : []
         if (!ranges.length || this.d.validations.length >= MAX_VALIDATIONS) return true
-        this.dv = { ranges, a: rest }
+        this.dv = { ranges, a: rest, n }
         return
       }
       case 'formula1':

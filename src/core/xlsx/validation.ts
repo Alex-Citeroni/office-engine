@@ -4,7 +4,7 @@
  * values are offered at the cell and, when its error alert says to stop, a value outside it is refused when typed.
  * The other kinds (whole numbers, dates, text lengths, custom formulas) are not enforced.
  */
-import { escAttr, escText } from '../raw'
+import { el, escAttr, escText, getAttr, kidOf, kidsOf, prefixOf, serialize, setAttr, textContent, type RChild, type RNode } from '../raw'
 import { shiftSqref, type Shift } from './follow'
 import { shiftFormula, stripFunctionPrefixes, translateFormula } from './formula'
 import type { CellValidation, Range } from './types'
@@ -19,6 +19,8 @@ export interface DataValidation {
   /** its formulas (no "="), as they read for the first cell of its first range: the others read them moved by as much */
   f1?: string
   f2?: string
+  /** its place among the `<dataValidation>` of the file (none: it was made here) */
+  n?: number
 }
 
 /** validations of a sheet past which the rest are not read (Excel keeps 65,534 at most) */
@@ -171,15 +173,52 @@ export function withinRange(list: DataValidation[], range: Range): DataValidatio
 /** (a line break in an attribute is kept only as a character reference: Excel writes the lines of a message so) */
 const attr = (s: string) => escAttr(s).replace(/\t/g, '&#9;').replace(/\n/g, '&#10;').replace(/\r/g, '&#13;')
 
-/** `<dataValidations>` as the model has them ('' without any); `attrs`: the attributes the file's element had, its count apart */
-export function validationsXml(list: DataValidation[], P: string, attrs = ''): string {
-  if (!list.length) return ''
-  const items = list.map((v) => {
-    const a = Object.entries(v.a)
-      .map(([k, x]) => ` ${k}="${attr(x)}"`)
-      .join('')
-    const f = (v.f1 !== undefined ? `<${P}formula1>${escText(v.f1)}</${P}formula1>` : '') + (v.f2 !== undefined ? `<${P}formula2>${escText(v.f2)}</${P}formula2>` : '')
-    return `<${P}dataValidation${a} sqref="${sqrefOf(v.ranges)}"${f ? `>${f}</${P}dataValidation>` : '/>'}`
-  })
-  return `<${P}dataValidations count="${list.length}"${attrs}>${items.join('')}</${P}dataValidations>`
+/** the attributes a `<dataValidation>` has in the schema (`sqref` apart): what else the file gave it stays on its own element only */
+const KNOWN = new Set(['type', 'errorStyle', 'imeMode', 'operator', 'allowBlank', 'showDropDown', 'showInputMessage', 'showErrorMessage', 'errorTitle', 'error', 'promptTitle', 'prompt'])
+
+/** a `<dataValidation>` as the model has it */
+function ruleXml(v: DataValidation, P: string): string {
+  const a = Object.entries(v.a)
+    .map(([k, x]) => (KNOWN.has(k) ? ` ${k}="${attr(x)}"` : ''))
+    .join('')
+  const f = (v.f1 !== undefined ? `<${P}formula1>${escText(v.f1)}</${P}formula1>` : '') + (v.f2 !== undefined ? `<${P}formula2>${escText(v.f2)}</${P}formula2>` : '')
+  return `<${P}dataValidation${a} sqref="${sqrefOf(v.ranges)}"${f ? `>${f}</${P}dataValidation>` : '/>'}`
+}
+
+/**
+ * `<dataValidations>` as the model has them ('' without any). `had`: the element of the file. A rule read from it is
+ * written as its own element, on the cells and with the formulas it has now: what else the file says in it stays.
+ * One that was not read stays too, moved by `follow`.
+ */
+export function validationsXml(list: DataValidation[], P: string, had?: RNode, follow: (nodes: RChild[]) => RChild[] = (n) => n): string {
+  if (had) P = prefixOf(had.q)
+  const own = kidsOf(had, 'dataValidation')
+  // (the reader left those without cells it knows, and those past its limit: they are not the model's to take away)
+  let read = 0
+  const left = own.filter((n) => !parseSqref(getAttr(n, 'sqref') ?? '').length || ++read > MAX_VALIDATIONS)
+  const items: string[] = []
+  // (one parted in two by an edit: the second has no identity of its own in the file)
+  const taken = new Set<number>()
+  for (const v of list) {
+    const node = v.n === undefined || taken.has(v.n) ? undefined : own[v.n]
+    if (!node) {
+      items.push(ruleXml(v, P))
+      continue
+    }
+    taken.add(v.n!)
+    const sqref = sqrefOf(v.ranges)
+    if (sqrefOf(parseSqref(getAttr(node, 'sqref') ?? '')) !== sqref) setAttr(node, 'sqref', sqref)
+    for (const [name, f] of [['formula1', v.f1], ['formula2', v.f2]] as const) {
+      const at = kidOf(node, name)
+      if (at && f !== undefined && textContent(at) !== f) at.c = [escText(f)]
+    }
+    items.push(serialize([node]))
+  }
+  for (const n of follow(left)) items.push(serialize([n]))
+  if (!items.length) return ''
+  const open = had ? had : el(P + 'dataValidations', {})
+  setAttr(open, 'count', String(items.length))
+  open.c = items
+  open.self = false
+  return serialize([open])
 }

@@ -267,6 +267,35 @@ describe('xlsx data validation', () => {
     expect(xml).toContain(bar)
   })
 
+  test('a rule that was not edited is written as the file has it: an attribute of a newer Excel, a range that does not read', async () => {
+    const uid = (n: number) => `xr:uid="{00000000-0002-0000-0000-00000000000${n}}"`
+    const tail =
+      `<dataValidations count="4" xWindow="5">` +
+      `<dataValidation type="list" showErrorMessage="1" sqref="B2:B5" ${uid(1)}><formula1>"Red,Blue"</formula1></dataValidation>` +
+      `<dataValidation type="list" sqref="#REF!" ${uid(2)}><formula1>"x"</formula1></dataValidation>` +
+      `<dataValidation type="list" sqref="C2:C5" ${uid(3)}><formula1>$E$1:$E$5</formula1></dataValidation>` +
+      `<dataValidation type="whole" sqref="G2" ${uid(4)}><formula1>1</formula1><formula2>10</formula2></dataValidation>` +
+      `</dataValidations>`
+    const o = await open(tail)
+    await op(o, { op: 'insertRows', at: 0, n: 1 })
+    const moved = tail.replace('B2:B5', 'B3:B6').replace('C2:C5', 'C3:C6').replace('$E$1:$E$5', '$E$2:$E$6').replace('"G2"', '"G3"')
+    const sorted = (xml: string) => (rulesOf(xml).match(/<dataValidation .*?<\/dataValidation>/g) ?? []).sort()
+    expect(sorted(await sheetXml(o))).toEqual(sorted(moved))
+    expect(rulesOf(await sheetXml(o))).toStartWith('<dataValidations count="4" xWindow="5">')
+    // edited, the rule is the model's, and says nothing the schema does not have
+    await op(o, { op: 'validate', range: { r0: 2, c0: 1, r1: 5, c1: 1 }, rule: { values: ['Red'] } })
+    const edited = rulesOf(await sheetXml(o))
+    expect(edited).toContain('<dataValidation type="list" showErrorMessage="1" sqref="B3:B6"><formula1>"Red"</formula1></dataValidation>')
+    expect(edited).not.toContain(uid(1))
+    expect(edited).toContain(uid(3))
+    expect(edited).not.toMatch(/ uid=/)
+    // parted by a list on a cell in its middle, then whole again
+    await op(o, { op: 'validate', range: { r0: 3, c0: 2, r1: 3, c1: 2 }, rule: { values: ['z'] } })
+    expect(rulesOf(await sheetXml(o))).toContain('sqref="C3 C5:C6"')
+    await o.engine.call('xlsx.undo', [])
+    expect(rulesOf(await sheetXml(o)).split(uid(3))).toHaveLength(2)
+  })
+
   test('what cannot be a list is refused: no value, a comma in one, too many characters, cells that do not read; a protected sheet', async () => {
     const o = await open('')
     const range = { r0: 1, c0: 1, r1: 4, c1: 1 }

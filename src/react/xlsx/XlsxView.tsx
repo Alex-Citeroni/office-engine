@@ -824,6 +824,8 @@ interface EditState {
   bar: boolean
   /** 'enter': started by typing (arrows point / commit), 'edit': F2, double click, formula bar */
   mode: 'enter' | 'edit'
+  /** what the cell's list did not take, put back to be put right: entered again as it is, it is let go */
+  refused?: string
   caret: number
   caretEnd: number
   /** bump to push caret/focus into the input */
@@ -935,6 +937,8 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
   // with their cells (typed on in its old place, the text would go to another record).
   const editNow = useRef(edit)
   editNow.current = edit
+  const sheetNow = useRef(sheet)
+  sheetNow.current = sheet
   const cellGone = str.xlsx.cellGone
   useEffect(
     () =>
@@ -1514,11 +1518,13 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
       if (res) store.edited()
       else store.emit()
       setDetailTick((t) => t + 1)
+      return true
     } catch (e) {
       console.error('[office-engine]', e)
       const said = (e as Error).message
       // (the file's own message is said as it is)
       setToast(said === TABLE_FILTER ? str.xlsx.filterTable : said.endsWith(LIST_REFUSED) ? said.slice(0, -LIST_REFUSED.length) + str.xlsx.listRefused : said)
+      return false
     }
   }
 
@@ -1546,6 +1552,17 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
     begin(current, current, 'edit')
   }
 
+  /** what was typed, written; a value the cell's list does not take is back in its cell, to be put right (Escape lets it go) */
+  const write = async (e: EditState, cells: CellInput[], range: Range) => {
+    if (await run(client.call('xlsx.set', e.sheet, cells, { ...typed, validate: true }))) return widen(range, e.sheet)
+    const no = await client.call('xlsx.refused', e.sheet, cells, typed).catch(() => null)
+    // (typing elsewhere by now, or gone to another sheet or out of the grid: not called back)
+    const at = (scrollRef.current?.getRootNode() as Document | ShadowRoot | undefined)?.activeElement
+    if (!no || e.refused === e.value || editNow.current || sheetNow.current !== e.sheet || !at || !scrollRef.current!.contains(at)) return
+    if (cells.length === 1) setSel({ ar: e.r, ac: e.c, fr: e.r, fc: e.c })
+    setEdit({ ...e, refused: e.value, caret: e.value.length, caretEnd: e.value.length, sync: e.sync + 1 })
+  }
+
   // Enter / Escape and the editor's blur all run before React re-renders: the first
   // one closes the edit, the blur that follows must neither write nor write twice
   const closed = useRef<EditState | null>(null)
@@ -1555,7 +1572,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
     closed.current = e
     setEdit(null)
     const value = closeFormula(e.value)
-    if (value !== e.initial) lastRun.current = run(client.call('xlsx.set', e.sheet, [{ r: e.r, c: e.c, input: value }], { ...typed, validate: true })).then(() => widen({ r0: e.r, c0: e.c, r1: e.r, c1: e.c }, e.sheet))
+    if (value !== e.initial) lastRun.current = write(e, [{ r: e.r, c: e.c, input: value }], { r0: e.r, c0: e.c, r1: e.r, c1: e.c })
     if (e.sheet !== sheet) return backTo(e, move)
     if (move) moveBy(move[0], move[1], false)
     focusGrid()
@@ -1595,7 +1612,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, onSheet, g
         cells.push({ r, c, input })
       }
     }
-    lastRun.current = run(client.call('xlsx.set', e.sheet, cells, { ...typed, validate: true })).then(() => widen(R, e.sheet))
+    lastRun.current = write(e, cells, R)
     if (e.sheet !== sheet) return backTo(e)
     focusGrid()
   }
